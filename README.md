@@ -1,35 +1,34 @@
 # Material Files
 
-Modern Android file manager written in Kotlin with Jetpack Compose and Material 3.
+Android file manager written in Kotlin with Jetpack Compose and Material 3.
 
-## Included in this build
+## Current implementation
 
-- System-following light/dark theme and Material You dynamic colors on Android 12+.
-- SAF folder access with persistent permission and remembered location.
-- Folder navigation, file opening, sorting folders first, and current-folder search.
-- Multi-selection (long press), select all, copy, cut, paste, rename, and delete.
-- ZIP archive creation and extraction.
-- Optional AES-256 encrypted ZIP creation and password-protected ZIP extraction through Zip4j.
-- Android CI workflow builds a debug APK and runs unit tests.
+- System-following light/dark theme and Android 12+ dynamic colors.
+- Shared-storage access using Android's all-files access special permission (Android 11+).
+- Folder navigation, sorting folders first, and current-folder search.
+- Multi-selection, select all, copy, cut, paste, rename, delete, and create folders.
+- ZIP creation and extraction through Zip4j, including optional AES-256 ZIP encryption.
+- File-type icons for images, video, audio, APK, PDF, archives, folders, and generic files.
+- APK handoff to Android's package installer. Android may require the user to allow installs from this app and always controls final installation.
+- GitHub Actions builds a debug APK and runs unit tests.
 
 ## Build
 
-Open in Android Studio with JDK 17 and Android SDK 35. The project includes the Gradle 8.9 wrapper:
+Open in Android Studio with JDK 17 and Android SDK 35:
 
 ```bash
 ./gradlew assembleDebug
 ./gradlew testDebugUnitTest
 ```
 
-The debug APK is produced at `app/build/outputs/apk/debug/app-debug.apk` and uploaded by GitHub Actions when the workflow succeeds.
+## Storage and Android restrictions
 
-## Storage model
+On Android 11+, the user must explicitly enable "Allow access to manage all files" in system settings. This permission cannot be silently granted. Android still restricts some app-private directories, including parts of Android/data and Android/obb. No root access is used.
 
-The app uses Android's Storage Access Framework. The user chooses a folder tree, and the app operates only within that granted tree. Root access and unrestricted access to Android-private directories are not included.
+## Known limitations
 
-## Archive limitations
-
-ZIP creation/extraction and optional AES-256 encryption are implemented. RAR and 7z are not implemented in this build. Archive operations stage data in the app cache, so very large archives require sufficient free cache space. The first release is not yet a full ZArchiver replacement.
+This project is still under active development and is **not yet feature-complete with ZArchiver**. Archive support currently covers ZIP only; RAR, 7z, TAR and other formats are not yet integrated. Archive browsing, per-entry extraction, background progress/cancellation, media thumbnails, XAPK/APKS installation, and comprehensive archive editing are not yet complete. APK installation is delegated to Android's system installer.
 
 ## License
 
