@@ -142,9 +142,17 @@ private fun FileManager() {
         access = hasAccess()
     }
 
-    val allFiles = remember(current, refresh, access) {
-        if (access) current.listFiles()?.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() }).orEmpty()
-        else emptyList()
+    val allFiles = remember(current, refresh, access, showHidden, sortMode) {
+        if (!access) emptyList() else {
+            val entries = current.listFiles()?.filter { showHidden || !it.name.startsWith(".") }.orEmpty()
+            entries.sortedWith(compareBy<File> { !it.isDirectory }.thenBy {
+                when (sortMode) {
+                    "Размер" -> if (it.isDirectory) 0L else -it.length()
+                    "Дата" -> -it.lastModified()
+                    else -> 0L
+                }
+            }.thenBy { it.name.lowercase() })
+        }
     }
     val files = allFiles.filter { query.isBlank() || it.name.contains(query, true) }
     val chosen = selected.mapNotNull { path -> allFiles.find { it.absolutePath == path } }
