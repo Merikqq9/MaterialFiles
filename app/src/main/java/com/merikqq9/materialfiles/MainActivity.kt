@@ -1,8 +1,12 @@
 package com.merikqq9.materialfiles
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -28,13 +32,12 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Unarchive
-import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -64,8 +67,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.documentfile.provider.DocumentFile
+import androidx.core.content.FileProvider
 import com.merikqq9.materialfiles.ui.theme.MaterialFilesTheme
+import net.lingala.zip4j.ZipFile
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.AesKeyStrength
+import net.lingala.zip4j.model.enums.CompressionMethod
+import net.lingala.zip4j.model.enums.EncryptionMethod
+import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
@@ -75,77 +84,70 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialFilesTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    MaterialFileBrowser()
+                    FileManager()
                 }
             }
         }
     }
 }
 
-private enum class DialogMode { NONE, NEW_FOLDER, RENAME, NEW_ARCHIVE, EXTRACT }
+private enum class DialogMode { NONE, NEW_FOLDER, RENAME, ZIP, UNZIP }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun MaterialFileBrowser() {
+private fun FileManager() {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("material-files", 0) }
-    val rootUri = remember { prefs.getString("tree_uri", null) }
-    val root = remember(rootUri) { rootUri?.let { DocumentFile.fromTreeUri(context, Uri.parse(it)) } }
-    val stack = remember { mutableStateListOf<DocumentFile>().apply { if (root != null) add(root) } }
-    val selected = remember { mutableStateListOf<String>() }
+    val root = remember { Environment.getExternalStorageDirectory() }
+    var current by remember { mutableStateOf(root) }
     var refresh by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf(DialogMode.NONE) }
-    var dialogText by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var clipboard by remember { mutableStateOf<List<DocumentFile>>(emptyList()) }
-    var cutMode by remember { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<String>() }
+    var clipboard by remember { mutableStateOf<List<File>>(emptyList()) }
+    var cut by remember { mutableStateOf(false) }
 
-    val current = stack.lastOrNull()
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
-                prefs.edit().putString("tree_uri", uri.toString()).apply()
-                stack.clear()
-                DocumentFile.fromTreeUri(context, uri)?.let { stack.add(it) }
-                selected.clear()
-                refresh++
-            } catch (_: SecurityException) {
-                toast(context, "Не удалось получить доступ к папке")
-            }
-        }
+    fun hasAccess(): Boolean = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+        else context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    var access by remember { mutableStateOf(hasAccess()) }
+    val legacyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        access = hasAccess()
+    }
+    val settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        access = hasAccess()
     }
 
-    val allEntries = remember(current, refresh) {
-        current?.listFiles()?.sortedWith(
-            compareBy<DocumentFile> { !it.isDirectory }.thenBy { it.name?.lowercase().orEmpty() }
-        ).orEmpty()
+    val allFiles = remember(current, refresh, access) {
+        if (access) current.listFiles()?.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() }).orEmpty()
+        else emptyList()
     }
-    val entries = allEntries.filter {
-        query.isBlank() || it.name.orEmpty().contains(query, ignoreCase = true)
-    }
-    val chosen = selected.mapNotNull { uri -> allEntries.find { it.uri.toString() == uri } }
+    val files = allFiles.filter { query.isBlank() || it.name.contains(query, true) }
+    val chosen = selected.mapNotNull { path -> allFiles.find { it.absolutePath == path } }
 
     fun refreshNow() { refresh++; selected.clear() }
-    fun runAction(block: () -> Unit) {
-        try {
-            block()
-            refreshNow()
-        } catch (e: Exception) {
-            toast(context, e.message ?: "Операция не выполнена")
+    fun perform(block: () -> Unit) {
+        try { block(); refreshNow() }
+        catch (e: Exception) { Toast.makeText(context, e.message ?: "Ошибка операции", Toast.LENGTH_LONG).show() }
+    }
+    fun requestAccess() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+            try { settingsLauncher.launch(intent) }
+            catch (_: Exception) { settingsLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+        } else {
+            legacyPermission.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
         }
     }
 
-    BackHandler(stack.size > 1 || selected.isNotEmpty() || searching) {
+    BackHandler(access && (current != root || selected.isNotEmpty() || search)) {
         when {
             selected.isNotEmpty() -> selected.clear()
-            searching -> { searching = false; query = "" }
-            stack.size > 1 -> stack.removeAt(stack.lastIndex)
+            search -> { search = false; query = "" }
+            current != root -> current = current.parentFile ?: root
         }
     }
 
@@ -155,146 +157,88 @@ private fun MaterialFileBrowser() {
                 title = {
                     Column {
                         Text(if (selected.isEmpty()) "Material Files" else "Выбрано: ${selected.size}")
-                        Text(
-                            current?.name ?: "Выберите папку",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
+                        Text(current.absolutePath, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                },
-                navigationIcon = {
-                    if (stack.size > 1) TextButton(onClick = { stack.removeAt(stack.lastIndex); selected.clear() }) { Text("‹") }
                 },
                 actions = {
-                    IconButton(onClick = { searching = !searching; query = "" }) {
-                        Icon(Icons.Outlined.Search, contentDescription = "Поиск")
-                    }
+                    IconButton(onClick = { search = !search; query = "" }) { Icon(Icons.Outlined.Search, contentDescription = "Поиск") }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "Меню") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        MenuAction("Открыть папку", Icons.Outlined.Storage) { menu = false; folderPicker.launch(null) }
-                        MenuAction("Новая папка", Icons.Outlined.CreateNewFolder, current != null) {
-                            menu = false; dialogText = ""; dialog = DialogMode.NEW_FOLDER
-                        }
-                        MenuAction("Выбрать всё", Icons.Outlined.Folder, entries.isNotEmpty()) {
-                            menu = false; selected.clear(); selected.addAll(entries.map { it.uri.toString() })
-                        }
-                        MenuAction("Копировать", Icons.Outlined.ContentCopy, chosen.isNotEmpty()) {
-                            menu = false; clipboard = chosen; cutMode = false; selected.clear()
-                        }
-                        MenuAction("Вырезать", Icons.Outlined.ContentCut, chosen.isNotEmpty()) {
-                            menu = false; clipboard = chosen; cutMode = true; selected.clear()
-                        }
-                        MenuAction("Вставить сюда", Icons.Outlined.ContentCopy, clipboard.isNotEmpty() && current != null) {
+                        ActionItem("Выбрать всё", Icons.Outlined.Folder, files.isNotEmpty()) { menu = false; selected.clear(); selected.addAll(files.map { it.absolutePath }) }
+                        ActionItem("Копировать", Icons.Outlined.ContentCopy, chosen.isNotEmpty()) { menu = false; clipboard = chosen; cut = false; selected.clear() }
+                        ActionItem("Вырезать", Icons.Outlined.ContentCut, chosen.isNotEmpty()) { menu = false; clipboard = chosen; cut = true; selected.clear() }
+                        ActionItem("Вставить сюда", Icons.Outlined.ContentCopy, clipboard.isNotEmpty()) {
                             menu = false
-                            runAction {
-                                clipboard.forEach { source ->
-                                    val copied = FileOperations.copyDocument(context.contentResolver, source, current!!)
-                                    if (cutMode) FileOperations.deleteRecursively(source)
-                                }
-                                clipboard = emptyList()
-                            }
+                            perform { clipboard.forEach { src -> copyRecursively(src, current); if (cut) deleteRecursively(src) }; clipboard = emptyList() }
                         }
-                        MenuAction("Переименовать", Icons.Outlined.DriveFileRenameOutline, chosen.size == 1) {
-                            menu = false; dialogText = chosen.first().name.orEmpty(); dialog = DialogMode.RENAME
+                        ActionItem("Переименовать", Icons.Outlined.DriveFileRenameOutline, chosen.size == 1) {
+                            menu = false; text = chosen.first().name; dialog = DialogMode.RENAME
                         }
-                        MenuAction("Создать ZIP", Icons.Outlined.Archive, chosen.isNotEmpty()) {
-                            menu = false; dialogText = "archive.zip"; password = ""; dialog = DialogMode.NEW_ARCHIVE
+                        ActionItem("Создать ZIP", Icons.Outlined.Archive, chosen.isNotEmpty()) {
+                            menu = false; text = "archive.zip"; password = ""; dialog = DialogMode.ZIP
                         }
-                        MenuAction("Распаковать ZIP", Icons.Outlined.Unarchive, chosen.size == 1 && chosen.first().name.orEmpty().endsWith(".zip", true)) {
-                            menu = false; password = ""; dialog = DialogMode.EXTRACT
+                        ActionItem("Распаковать ZIP", Icons.Outlined.Unarchive, chosen.size == 1 && chosen.first().extension.equals("zip", true)) {
+                            menu = false; password = ""; dialog = DialogMode.UNZIP
                         }
-                        MenuAction("Удалить", Icons.Outlined.Delete, chosen.isNotEmpty()) {
-                            menu = false; dialog = DialogMode.NONE
-                            runAction { chosen.forEach { FileOperations.deleteRecursively(it) } }
+                        ActionItem("Удалить", Icons.Outlined.Delete, chosen.isNotEmpty()) {
+                            menu = false; perform { chosen.forEach { deleteRecursively(it) } }
                         }
                     }
                 }
             )
         },
         floatingActionButton = {
-            if (current != null) FloatingActionButton(onClick = {
-                dialogText = ""; dialog = DialogMode.NEW_FOLDER
-            }) { Icon(Icons.Outlined.CreateNewFolder, contentDescription = "Новая папка") }
+            if (access) FloatingActionButton(onClick = { text = ""; dialog = DialogMode.NEW_FOLDER }) {
+                Icon(Icons.Outlined.CreateNewFolder, contentDescription = "Новая папка")
+            }
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (searching) {
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    singleLine = true, label = { Text("Поиск в текущей папке") }
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("${entries.size} объектов", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.weight(1f))
-                if (clipboard.isNotEmpty()) Text("Буфер: ${clipboard.size}", color = MaterialTheme.colorScheme.primary)
-            }
-            if (current == null) {
-                Column(
-                    Modifier.fillMaxSize().padding(28.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+            if (!access) {
+                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Folder, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text("Добро пожаловать", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
-                    Text("Выберите папку, чтобы управлять файлами и архивами.", modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = { folderPicker.launch(null) }) { Text("Выбрать хранилище") }
-                }
-            } else if (entries.isEmpty()) {
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Outlined.Archive, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(44.dp))
-                    Text(if (query.isBlank()) "Папка пуста" else "Ничего не найдено", modifier = Modifier.padding(top = 10.dp))
+                    Text("Нужен доступ ко всем файлам", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
+                    Text("Android откроет системные настройки специального разрешения. Выберите Material Files и включите «Разрешить управление всеми файлами». Выбирать отдельную папку не потребуется.",
+                        modifier = Modifier.padding(vertical = 14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = { requestAccess() }) { Text("Разрешить доступ") }
                 }
             } else {
-                LazyColumn(Modifier.fillMaxSize()) {
-                    items(entries, key = { it.uri.toString() }) { file ->
-                        val isSelected = file.uri.toString() in selected
+                if (search) OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), singleLine = true, label = { Text("Поиск в текущей папке") })
+                Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${files.size} объектов", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.weight(1f))
+                    if (clipboard.isNotEmpty()) Text("Буфер: ${clipboard.size}", color = MaterialTheme.colorScheme.primary)
+                }
+                if (files.isEmpty()) {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.Folder, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(48.dp))
+                        Text(if (query.isBlank()) "Папка пуста" else "Ничего не найдено", modifier = Modifier.padding(top = 12.dp))
+                    }
+                } else LazyColumn(Modifier.fillMaxSize()) {
+                    items(files, key = { it.absolutePath }) { file ->
+                        val isSelected = file.absolutePath in selected
                         Card(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-                                .combinedClickable(
-                                    onClick = {
-                                        if (selected.isNotEmpty()) {
-                                            if (isSelected) selected.remove(file.uri.toString()) else selected.add(file.uri.toString())
-                                        } else if (file.isDirectory) {
-                                            stack.add(file)
-                                            query = ""
-                                            refresh++
-                                        } else if (file.name.orEmpty().endsWith(".zip", true)) {
-                                            selected.add(file.uri.toString())
-                                            dialog = DialogMode.EXTRACT
-                                            password = ""
-                                        } else openFile(context, file)
-                                    },
-                                    onLongClick = {
-                                        if (isSelected) selected.remove(file.uri.toString()) else selected.add(file.uri.toString())
-                                    }
-                                ),
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).combinedClickable(
+                                onClick = {
+                                    if (selected.isNotEmpty()) {
+                                        if (isSelected) selected.remove(file.absolutePath) else selected.add(file.absolutePath)
+                                    } else if (file.isDirectory) { current = file; query = ""; refresh++ }
+                                    else if (file.extension.equals("zip", true)) { selected.add(file.absolutePath); dialog = DialogMode.UNZIP; password = "" }
+                                    else openFile(context, file)
+                                },
+                                onLongClick = { if (isSelected) selected.remove(file.absolutePath) else selected.add(file.absolutePath) }
+                            ),
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainerLow
-                            )
+                            colors = CardDefaults.cardColors(containerColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    if (file.isDirectory) Icons.Outlined.Folder else Icons.Outlined.InsertDriveFile,
-                                    null, tint = if (file.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(28.dp)
-                                )
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(if (file.isDirectory) Icons.Outlined.Folder else Icons.Outlined.InsertDriveFile, null,
+                                    tint = if (file.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary, modifier = Modifier.size(28.dp))
                                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                                    Text(file.name ?: "Без имени", fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        if (file.isDirectory) "Папка" else "${formatSize(file.length())} • ${DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(file.lastModified()))}",
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Text(file.name, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(if (file.isDirectory) "Папка" else "${formatSize(file.length())} • ${DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(file.lastModified()))}",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (isSelected) Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                             }
@@ -306,53 +250,29 @@ private fun MaterialFileBrowser() {
     }
 
     if (dialog != DialogMode.NONE) {
-        val title = when (dialog) {
-            DialogMode.NEW_FOLDER -> "Новая папка"
-            DialogMode.RENAME -> "Переименовать"
-            DialogMode.NEW_ARCHIVE -> "Создать ZIP"
-            DialogMode.EXTRACT -> "Распаковать ZIP"
-            else -> ""
-        }
+        val mode = dialog
         AlertDialog(
             onDismissRequest = { dialog = DialogMode.NONE },
-            title = { Text(title) },
+            title = { Text(when (mode) { DialogMode.NEW_FOLDER -> "Новая папка"; DialogMode.RENAME -> "Переименовать"; DialogMode.ZIP -> "Создать ZIP"; DialogMode.UNZIP -> "Распаковать ZIP"; else -> "" }) },
             text = {
                 Column {
-                    when (dialog) {
-                        DialogMode.NEW_FOLDER, DialogMode.RENAME, DialogMode.NEW_ARCHIVE -> {
-                            OutlinedTextField(
-                                value = dialogText, onValueChange = { dialogText = it },
-                                label = { Text(if (dialog == DialogMode.NEW_ARCHIVE) "Имя архива" else "Название") },
-                                singleLine = true
-                            )
-                            if (dialog == DialogMode.NEW_ARCHIVE) {
-                                OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Пароль (необязательно, AES-256)") }, singleLine = true)
-                            }
-                        }
-                        DialogMode.EXTRACT -> OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Пароль, если архив защищён") }, singleLine = true)
-                        else -> Unit
+                    if (mode == DialogMode.NEW_FOLDER || mode == DialogMode.RENAME || mode == DialogMode.ZIP) {
+                        OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text(if (mode == DialogMode.ZIP) "Имя архива" else "Название") }, singleLine = true)
+                    }
+                    if (mode == DialogMode.ZIP || mode == DialogMode.UNZIP) {
+                        OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text(if (mode == DialogMode.ZIP) "Пароль AES-256 (необязательно)" else "Пароль архива (если нужен)") }, singleLine = true)
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val mode = dialog
                     dialog = DialogMode.NONE
-                    runAction {
+                    perform {
                         when (mode) {
-                            DialogMode.NEW_FOLDER -> requireNotNull(current).createDirectory(dialogText.trim().ifEmpty { error("Введите имя папки") }) ?: error("Не удалось создать папку")
-                            DialogMode.RENAME -> {
-                                require(chosen.size == 1) { "Выберите один файл" }
-                                if (!chosen.first().renameTo(dialogText.trim())) error("Переименование не удалось")
-                            }
-                            DialogMode.NEW_ARCHIVE -> {
-                                val name = dialogText.trim().let { if (it.endsWith(".zip", true)) it else "$it.zip" }
-                                FileOperations.createZip(context, context.contentResolver, chosen, requireNotNull(current), name, password.takeIf { it.isNotEmpty() }?.toCharArray())
-                            }
-                            DialogMode.EXTRACT -> {
-                                val archive = chosen.firstOrNull() ?: error("Выберите ZIP-файл")
-                                FileOperations.extractZip(context, context.contentResolver, archive, requireNotNull(current), password.takeIf { it.isNotEmpty() }?.toCharArray())
-                            }
+                            DialogMode.NEW_FOLDER -> require(current.resolve(text.trim()).mkdir()) { "Не удалось создать папку" }
+                            DialogMode.RENAME -> require(chosen.size == 1 && chosen.first().renameTo(File(current, text.trim()))) { "Не удалось переименовать" }
+                            DialogMode.ZIP -> createZip(context, chosen, text.trim().let { if (it.endsWith(".zip", true)) it else "$it.zip" }, password)
+                            DialogMode.UNZIP -> extractZip(context, chosen.firstOrNull() ?: error("Выберите архив"), current, password)
                             else -> Unit
                         }
                     }
@@ -364,34 +284,44 @@ private fun MaterialFileBrowser() {
 }
 
 @Composable
-private fun MenuAction(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    enabled: Boolean = true,
-    onClick: () -> Unit
-) {
-    DropdownMenuItem(
-        text = { Text(label) },
-        leadingIcon = { Icon(icon, contentDescription = null) },
-        enabled = enabled,
-        onClick = onClick
-    )
+private fun ActionItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
+    DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, enabled = enabled, onClick = onClick)
 }
 
-private fun openFile(context: android.content.Context, file: DocumentFile) {
-    val mime = file.type ?: "*/*"
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(file.uri, mime)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+private fun copyRecursively(source: File, targetDir: File) {
+    val target = File(targetDir, source.name)
+    if (source.isDirectory) {
+        require(target.canonicalFile != source.canonicalFile) { "Нельзя копировать папку в саму себя" }
+        require(target.mkdirs() || target.isDirectory) { "Не удалось создать ${target.name}" }
+        source.listFiles()?.forEach { copyRecursively(it, target) }
+    } else source.copyTo(target, overwrite = true)
+}
+private fun deleteRecursively(file: File) {
+    if (file.isDirectory) file.listFiles()?.forEach { deleteRecursively(it) }
+    require(!file.exists() || file.delete()) { "Не удалось удалить ${file.name}" }
+}
+private fun createZip(context: android.content.Context, files: List<File>, name: String, password: String) {
+    require(files.isNotEmpty()) { "Выберите файлы для архива" }
+    val target = File(files.first().parentFile, name)
+    require(files.none { it.absoluteFile == target.absoluteFile }) { "Архив не может включать сам себя" }
+    val params = ZipParameters().apply {
+        compressionMethod = CompressionMethod.DEFLATE
+        if (password.isNotEmpty()) { isEncryptFiles = true; encryptionMethod = EncryptionMethod.AES; aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256 }
     }
-    try { context.startActivity(intent) }
-    catch (_: Exception) { toast(context, "Не найдено приложение для открытия файла") }
+    val zip = if (password.isNotEmpty()) ZipFile(target, password.toCharArray()) else ZipFile(target)
+    files.filter { it.isDirectory }.forEach { zip.addFolder(it, params) }
+    files.filterNot { it.isDirectory }.takeIf { it.isNotEmpty() }?.let { zip.addFiles(it, params) }
 }
-
-private fun toast(context: android.content.Context, message: String) {
-    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+private fun extractZip(context: android.content.Context, archive: File, destination: File, password: String) {
+    val zip = if (password.isNotEmpty()) ZipFile(archive, password.toCharArray()) else ZipFile(archive)
+    zip.extractAll(destination.absolutePath)
 }
-
+private fun openFile(context: android.content.Context, file: File) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try { context.startActivity(intent) } catch (_: Exception) { Toast.makeText(context, "Нет приложения для открытия файла", Toast.LENGTH_SHORT).show() }
+}
 private fun formatSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes Б"
     bytes < 1024L * 1024 -> "${bytes / 1024} КБ"
