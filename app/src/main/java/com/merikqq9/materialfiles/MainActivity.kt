@@ -326,7 +326,7 @@ private fun FileManager() {
                             }
                         }
                     }
-                    if (mode == DialogMode.ZIP || mode == DialogMode.UNZIP) {
+                    if (mode == DialogMode.ZIP || mode == DialogMode.UNZIP || mode == DialogMode.BROWSE_ARCHIVE) {
                         OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text(if (mode == DialogMode.ZIP) "Пароль AES-256 (необязательно)" else "Пароль архива (если нужен)") }, singleLine = true)
                     }
                 }
