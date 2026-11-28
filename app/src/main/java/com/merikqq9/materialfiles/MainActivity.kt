@@ -115,6 +115,8 @@ private fun FileManager() {
     var current by remember { mutableStateOf(root) }
     var refresh by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("") }
+    var showHidden by remember { mutableStateOf(false) }
+    var sortMode by remember { mutableStateOf("Имя") }
     var search by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf(DialogMode.NONE) }
@@ -190,7 +192,7 @@ private fun FileManager() {
                     IconButton(onClick = { search = !search; query = "" }) { Icon(Icons.Outlined.Search, contentDescription = "Поиск") }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "Меню") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        ActionItem("Выбрать всё", Icons.Outlined.Folder, files.isNotEmpty()) { menu = false; selected.clear(); selected.addAll(files.map { it.absolutePath }) }
+                        ActionItem(if (showHidden) "Скрыть скрытые файлы" else "Показать скрытые файлы", Icons.Outlined.Folder) { menu = false; showHidden = !showHidden; refresh++ }\n                        ActionItem("Сортировка: $sortMode", Icons.Outlined.MoreVert) { menu = false; sortMode = when (sortMode) { "Имя" -> "Дата"; "Дата" -> "Размер"; else -> "Имя" } }\n                        ActionItem("Выбрать всё", Icons.Outlined.Folder, files.isNotEmpty()) { menu = false; selected.clear(); selected.addAll(files.map { it.absolutePath }) }
                         ActionItem("Копировать", Icons.Outlined.ContentCopy, chosen.isNotEmpty()) { menu = false; clipboard = chosen; cut = false; selected.clear() }
                         ActionItem("Вырезать", Icons.Outlined.ContentCut, chosen.isNotEmpty()) { menu = false; clipboard = chosen; cut = true; selected.clear() }
                         ActionItem("Вставить сюда", Icons.Outlined.ContentCopy, clipboard.isNotEmpty()) {
@@ -247,7 +249,7 @@ private fun FileManager() {
             } else {
                 if (search) OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), singleLine = true, label = { Text("Поиск в текущей папке") })
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${files.size} объектов", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${files.size} объектов • $sortMode", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
                     if (clipboard.isNotEmpty()) Text("Буфер: ${clipboard.size}", color = MaterialTheme.colorScheme.primary)
                 }
