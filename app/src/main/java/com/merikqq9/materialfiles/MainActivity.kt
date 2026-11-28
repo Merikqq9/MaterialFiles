@@ -359,19 +359,19 @@ private fun installApk(context: android.content.Context, file: File) {
     try {
         if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
             val settingsIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:\${context.packageName}"))
+                Uri.parse("package:${context.packageName}"))
             settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(settingsIntent)
             Toast.makeText(context, "Разреши установку приложений для Material Files и снова открой APK", Toast.LENGTH_LONG).show()
             return
         }
-        val uri = FileProvider.getUriForFile(context, "\${context.packageName}.fileprovider", file)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     } catch (e: Exception) {
-        Toast.makeText(context, "Не удалось открыть установщик: \${e.message ?: "ошибка"}", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "Не удалось открыть установщик: ${e.message ?: "ошибка"}", Toast.LENGTH_LONG).show()
     }
 }
 
