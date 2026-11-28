@@ -341,7 +341,10 @@ private fun MaterialFileBrowser() {
                     runAction {
                         when (mode) {
                             DialogMode.NEW_FOLDER -> requireNotNull(current).createDirectory(dialogText.trim().ifEmpty { error("Введите имя папки") }) ?: error("Не удалось создать папку")
-                            DialogMode.RENAME -> require(chosen.size == 1) && chosen.first().renameTo(dialogText.trim()).also { if (!it) error("Переименование не удалось") }
+                            DialogMode.RENAME -> {
+                                require(chosen.size == 1) { "Выберите один файл" }
+                                if (!chosen.first().renameTo(dialogText.trim())) error("Переименование не удалось")
+                            }
                             DialogMode.NEW_ARCHIVE -> {
                                 val name = dialogText.trim().let { if (it.endsWith(".zip", true)) it else "$it.zip" }
                                 FileOperations.createZip(context, context.contentResolver, chosen, requireNotNull(current), name, password.takeIf { it.isNotEmpty() }?.toCharArray())
