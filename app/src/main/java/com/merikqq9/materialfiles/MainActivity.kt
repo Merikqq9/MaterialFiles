@@ -53,6 +53,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -82,6 +83,9 @@ import net.lingala.zip4j.model.enums.EncryptionMethod
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -114,6 +118,8 @@ private fun FileManager() {
     val selected = remember { mutableStateListOf<String>() }
     var clipboard by remember { mutableStateOf<List<File>>(emptyList()) }
     var cut by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     fun hasAccess(): Boolean = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
         else context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -135,8 +141,14 @@ private fun FileManager() {
 
     fun refreshNow() { refresh++; selected.clear() }
     fun perform(block: () -> Unit) {
-        try { block(); refreshNow() }
-        catch (e: Exception) { Toast.makeText(context, e.message ?: "Ошибка операции", Toast.LENGTH_LONG).show() }
+        if (busy) return
+        scope.launch {
+            busy = true
+            val result = runCatching { withContext(Dispatchers.IO) { block() } }
+            busy = false
+            if (result.isSuccess) refreshNow()
+            else Toast.makeText(context, result.exceptionOrNull()?.message ?: "Ошибка операции", Toast.LENGTH_LONG).show()
+        }
     }
     fun requestAccess() {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -200,6 +212,11 @@ private fun FileManager() {
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            if (busy) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text("Выполняется операция…", modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+            }
             if (!access) {
                 Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Folder, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
@@ -270,7 +287,7 @@ private fun FileManager() {
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = !busy, onClick = {
                     dialog = DialogMode.NONE
                     perform {
                         when (mode) {
@@ -283,7 +300,7 @@ private fun FileManager() {
                     }
                 }) { Text("Выполнить") }
             },
-            dismissButton = { TextButton(onClick = { dialog = DialogMode.NONE }) { Text("Отмена") } }
+            dismissButton = { TextButton(enabled = !busy, onClick = { dialog = DialogMode.NONE }) { Text("Отмена") } }
         )
     }
 }
