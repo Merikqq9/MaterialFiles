@@ -188,7 +188,10 @@ private fun FileManager() {
                         ActionItem("Вырезать", Icons.Outlined.ContentCut, chosen.isNotEmpty()) { menu = false; clipboard = chosen; cut = true; selected.clear() }
                         ActionItem("Вставить сюда", Icons.Outlined.ContentCopy, clipboard.isNotEmpty()) {
                             menu = false
-                            perform { clipboard.forEach { src -> copyRecursively(src, current); if (cut) deleteRecursively(src) }; clipboard = emptyList() }
+                            val pending = clipboard.toList()
+                            val moving = cut
+                            clipboard = emptyList()
+                            perform { pending.forEach { src -> copyRecursively(src, current); if (moving) deleteRecursively(src) } }
                         }
                         ActionItem("Переименовать", Icons.Outlined.DriveFileRenameOutline, chosen.size == 1) {
                             menu = false; text = chosen.first().name; dialog = DialogMode.RENAME
