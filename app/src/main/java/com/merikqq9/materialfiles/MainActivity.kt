@@ -35,6 +35,11 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Unarchive
@@ -225,7 +230,7 @@ private fun FileManager() {
                                         if (isSelected) selected.remove(file.absolutePath) else selected.add(file.absolutePath)
                                     } else if (file.isDirectory) { current = file; query = ""; refresh++ }
                                     else if (file.extension.equals("zip", true)) { selected.add(file.absolutePath); dialog = DialogMode.UNZIP; password = "" }
-                                    else openFile(context, file)
+                                    else if (file.extension.equals("apk", true)) installApk(context, file) else openFile(context, file)
                                 },
                                 onLongClick = { if (isSelected) selected.remove(file.absolutePath) else selected.add(file.absolutePath) }
                             ),
@@ -233,7 +238,7 @@ private fun FileManager() {
                             colors = CardDefaults.cardColors(containerColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
                         ) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(if (file.isDirectory) Icons.Outlined.Folder else Icons.Outlined.InsertDriveFile, null,
+                                Icon(fileIcon(file), null,
                                     tint = if (file.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary, modifier = Modifier.size(28.dp))
                                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
                                     Text(file.name, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -316,6 +321,39 @@ private fun extractZip(context: android.content.Context, archive: File, destinat
     val zip = if (password.isNotEmpty()) ZipFile(archive, password.toCharArray()) else ZipFile(archive)
     zip.extractAll(destination.absolutePath)
 }
+private fun fileIcon(file: File): androidx.compose.ui.graphics.vector.ImageVector {
+    if (file.isDirectory) return Icons.Outlined.Folder
+    return when (file.extension.lowercase()) {
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "avif", "svg" -> Icons.Outlined.Image
+        "mp4", "mkv", "avi", "mov", "webm", "3gp" -> Icons.Outlined.Movie
+        "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus" -> Icons.Outlined.AudioFile
+        "apk", "xapk", "apks" -> Icons.Outlined.Android
+        "pdf" -> Icons.Outlined.PictureAsPdf
+        "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso" -> Icons.Outlined.Archive
+        else -> Icons.Outlined.InsertDriveFile
+    }
+}
+
+private fun installApk(context: android.content.Context, file: File) {
+    try {
+        if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
+            val settingsIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:\${context.packageName}"))
+            settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(settingsIntent)
+            Toast.makeText(context, "Разреши установку приложений для Material Files и снова открой APK", Toast.LENGTH_LONG).show()
+            return
+        }
+        val uri = FileProvider.getUriForFile(context, "\${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        Toast.makeText(context, "Не удалось открыть установщик: \${e.message ?: "ошибка"}", Toast.LENGTH_LONG).show()
+    }
+}
+
 private fun openFile(context: android.content.Context, file: File) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
