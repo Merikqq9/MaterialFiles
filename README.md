@@ -1,44 +1,36 @@
 # Material Files
 
-A modern Android file manager built with Kotlin, Jetpack Compose, and Material 3.
+Modern Android file manager written in Kotlin with Jetpack Compose and Material 3.
 
-## Current implementation
+## Included in this build
 
-- Automatic light/dark appearance following the Android system setting.
-- Material You dynamic colors on Android 12+ with fallback palettes on older versions.
-- Choose a folder through Android's Storage Access Framework (SAF).
-- Browse folders and files in a directory, with folders sorted first.
-- Open files using compatible apps installed on the device.
-- Create directories inside the selected folder.
-- Initial Android CI workflow for debug APK assembly and unit tests.
-
-## Planned work
-
-- Back navigation, breadcrumbs, persistent last-opened location, and refresh handling.
-- Multi-select, search, sorting options, rename, copy, move, and delete.
-- Archive browsing, extraction, and creation (ZIP first; additional formats after library evaluation).
-- Password-protected archives where supported by the selected library.
-- Progress reporting, cancellation, conflict handling, and automated tests.
+- System-following light/dark theme and Material You dynamic colors on Android 12+.
+- SAF folder access with persistent permission and remembered location.
+- Folder navigation, file opening, sorting folders first, and current-folder search.
+- Multi-selection (long press), select all, copy, cut, paste, rename, and delete.
+- ZIP archive creation and extraction.
+- Optional AES-256 encrypted ZIP creation and password-protected ZIP extraction through Zip4j.
+- Android CI workflow builds a debug APK and runs unit tests.
 
 ## Build
 
-Open the project in Android Studio (Gradle 8.9+, JDK 17, Android SDK 35) and run the `app` configuration, or run:
+Open in Android Studio with JDK 17 and Android SDK 35. The project includes the Gradle 8.9 wrapper:
 
 ```bash
-gradle assembleDebug
-gradle testDebugUnitTest
+./gradlew assembleDebug
+./gradlew testDebugUnitTest
 ```
 
-The GitHub Actions workflow runs the same build and test tasks and uploads the debug APK as an artifact.
+The debug APK is produced at `app/build/outputs/apk/debug/app-debug.apk` and uploaded by GitHub Actions when the workflow succeeds.
 
-## Storage and privacy
+## Storage model
 
-The app requests access only to folders explicitly selected by the user through Android's system picker. It does not request broad storage access or root privileges.
+The app uses Android's Storage Access Framework. The user chooses a folder tree, and the app operates only within that granted tree. Root access and unrestricted access to Android-private directories are not included.
 
-## License and attribution
+## Archive limitations
 
-This repository's initial implementation is original code and is not affiliated with ZArchiver or the upstream Material Files project by Hai Zhang. The upstream project is GPL-3.0-or-later; if code from it is incorporated later, its license and attribution requirements must be preserved. Archive-format support will depend on the chosen libraries and their licenses.
+ZIP creation/extraction and optional AES-256 encryption are implemented. RAR and 7z are not implemented in this build. Archive operations stage data in the app cache, so very large archives require sufficient free cache space. The first release is not yet a full ZArchiver replacement.
 
-## Status
+## License
 
-Early development build. The current folder browser is a foundation, not a feature-complete ZArchiver replacement. Build and device compatibility must be confirmed by CI and real-device testing before release.
+This repository's app code is original and is not affiliated with ZArchiver or the upstream Material Files project.
