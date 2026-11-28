@@ -71,7 +71,9 @@ object FileOperations {
                 }
             }
             val zipFile = if (password != null && password.isNotEmpty()) ZipFile(zip, password) else ZipFile(zip)
-            zipFile.addFiles(staged, parameters)
+            staged.filter { it.isDirectory }.forEach { zipFile.addFolder(it, parameters) }
+            val stagedFiles = staged.filterNot { it.isDirectory }
+            if (stagedFiles.isNotEmpty()) zipFile.addFiles(stagedFiles, parameters)
             val target = destination.createFile("application/zip", archiveName) ?: error("Не удалось создать архив")
             FileInputStream(zip).use { input ->
                 resolver.openOutputStream(target.uri, "w").use { output ->
