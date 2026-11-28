@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +49,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.merikqq9.materialfiles.ui.theme.MaterialFilesTheme
+import net.lingala.zip4j.model.FileHeader
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.AesKeyStrength
@@ -101,7 +105,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class DialogMode { NONE, NEW_FOLDER, RENAME, ZIP, UNZIP }
+private enum class DialogMode { NONE, NEW_FOLDER, RENAME, ZIP, UNZIP, BROWSE_ARCHIVE }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -117,6 +121,9 @@ private fun FileManager() {
     var text by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val selected = remember { mutableStateListOf<String>() }
+    val archiveHeaders = remember { mutableStateListOf<FileHeader>() }
+    val archiveSelected = remember { mutableStateListOf<String>() }
+    var activeArchive by remember { mutableStateOf<File?>(null) }
     var clipboard by remember { mutableStateOf<List<File>>(emptyList()) }
     var cut by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -199,6 +206,14 @@ private fun FileManager() {
                         ActionItem("Создать ZIP", Icons.Outlined.Archive, chosen.isNotEmpty()) {
                             menu = false; text = "archive.zip"; password = ""; dialog = DialogMode.ZIP
                         }
+                        ActionItem("Открыть архив", Icons.Outlined.Archive, chosen.size == 1 && chosen.first().extension.equals("zip", true)) {
+                            menu = false
+                            activeArchive = chosen.first()
+                            archiveSelected.clear()
+                            runCatching { archiveHeaders.clear(); archiveHeaders.addAll(ZipFile(chosen.first()).fileHeaders) }
+                                .onSuccess { dialog = DialogMode.BROWSE_ARCHIVE }
+                                .onFailure { Toast.makeText(context, it.message ?: "Не удалось прочитать архив", Toast.LENGTH_LONG).show() }
+                        }
                         ActionItem("Распаковать ZIP", Icons.Outlined.Unarchive, chosen.size == 1 && chosen.first().extension.equals("zip", true)) {
                             menu = false; password = ""; dialog = DialogMode.UNZIP
                         }
@@ -250,7 +265,7 @@ private fun FileManager() {
                                     if (selected.isNotEmpty()) {
                                         if (isSelected) selected.remove(file.absolutePath) else selected.add(file.absolutePath)
                                     } else if (file.isDirectory) { current = file; query = ""; refresh++ }
-                                    else if (file.extension.equals("zip", true)) { selected.add(file.absolutePath); dialog = DialogMode.UNZIP; password = "" }
+                                    else if (file.extension.equals("zip", true)) { activeArchive = file; archiveSelected.clear(); runCatching { archiveHeaders.clear(); archiveHeaders.addAll(ZipFile(file).fileHeaders) }.onSuccess { dialog = DialogMode.BROWSE_ARCHIVE }.onFailure { Toast.makeText(context, it.message ?: "Ошибка архива", Toast.LENGTH_LONG).show() } }
                                     else if (file.extension.equals("apk", true)) installApk(context, file) else openFile(context, file)
                                 },
                                 onLongClick = { if (isSelected) selected.remove(file.absolutePath) else selected.add(file.absolutePath) }
@@ -279,11 +294,27 @@ private fun FileManager() {
         val mode = dialog
         AlertDialog(
             onDismissRequest = { dialog = DialogMode.NONE },
-            title = { Text(when (mode) { DialogMode.NEW_FOLDER -> "Новая папка"; DialogMode.RENAME -> "Переименовать"; DialogMode.ZIP -> "Создать ZIP"; DialogMode.UNZIP -> "Распаковать ZIP"; else -> "" }) },
+            title = { Text(when (mode) { DialogMode.NEW_FOLDER -> "Новая папка"; DialogMode.RENAME -> "Переименовать"; DialogMode.ZIP -> "Создать ZIP"; DialogMode.UNZIP -> "Распаковать ZIP"; DialogMode.BROWSE_ARCHIVE -> "Содержимое архива"; else -> "" }) },
             text = {
                 Column {
                     if (mode == DialogMode.NEW_FOLDER || mode == DialogMode.RENAME || mode == DialogMode.ZIP) {
                         OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text(if (mode == DialogMode.ZIP) "Имя архива" else "Название") }, singleLine = true)
+                    }
+                    if (mode == DialogMode.BROWSE_ARCHIVE) {
+                        Text("${archiveHeaders.size} элементов", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
+                            archiveHeaders.forEach { header ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = header.fileName in archiveSelected, onCheckedChange = { checked ->
+                                        if (checked) archiveSelected.add(header.fileName) else archiveSelected.remove(header.fileName)
+                                    })
+                                    Column(Modifier.weight(1f)) {
+                                        Text(header.fileName, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(if (header.isDirectory) "Папка" else formatSize(header.uncompressedSize), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (mode == DialogMode.ZIP || mode == DialogMode.UNZIP) {
                         OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text(if (mode == DialogMode.ZIP) "Пароль AES-256 (необязательно)" else "Пароль архива (если нужен)") }, singleLine = true)
@@ -304,7 +335,7 @@ private fun FileManager() {
                     }
                 }) { Text("Выполнить") }
             },
-            dismissButton = { TextButton(enabled = !busy, onClick = { dialog = DialogMode.NONE }) { Text("Отмена") } }
+            dismissButton = { TextButton(enabled = !busy, onClick = { dialog = DialogMode.NONE }) { Text("Закрыть") } }
         )
     }
 }
@@ -338,6 +369,21 @@ private fun createZip(context: android.content.Context, files: List<File>, name:
     files.filter { it.isDirectory }.forEach { zip.addFolder(it, params) }
     files.filterNot { it.isDirectory }.takeIf { it.isNotEmpty() }?.let { zip.addFiles(it, params) }
 }
+private fun extractSelectedZipEntries(archive: File, entries: List<String>, destination: File, password: String) {
+    require(entries.isNotEmpty()) { "Выберите элементы для распаковки" }
+    val zip = if (password.isNotEmpty()) ZipFile(archive, password.toCharArray()) else ZipFile(archive)
+    val root = destination.canonicalFile
+    zip.fileHeaders.filter { it.fileName in entries }.forEach { header ->
+        val output = File(root, header.fileName).canonicalFile
+        require(output.path.startsWith(root.path + File.separator) || output == root) { "Архив содержит небезопасный путь" }
+        if (header.isDirectory) require(output.mkdirs() || output.isDirectory) { "Не удалось создать ${output.name}" }
+        else {
+            require(output.parentFile?.let { it.mkdirs() || it.isDirectory } == true) { "Не удалось создать папку назначения" }
+            zip.getInputStream(header).use { input -> output.outputStream().use { out -> input.copyTo(out) } }
+        }
+    }
+}
+
 private fun extractZip(context: android.content.Context, archive: File, destination: File, password: String) {
     val zip = if (password.isNotEmpty()) ZipFile(archive, password.toCharArray()) else ZipFile(archive)
     zip.extractAll(destination.absolutePath)
